@@ -1,0 +1,101 @@
+name: API tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  # Every push and PR: deterministic run against a Dockerized petstore.
+  test:
+    runs-on: ubuntu-latest
+    services:
+      petstore:
+        image: swaggerapi/petstore
+        ports:
+          - 8080:8080
+        env:
+          SWAGGER_HOST: http://localhost:8080
+          SWAGGER_URL: http://localhost:8080
+          SWAGGER_BASE_PATH: /v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Wait for the petstore
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8080/v2/store/inventory && exit 0
+            sleep 2
+          done
+          echo "petstore did not answer in 60 s" >&2
+          exit 1
+      - name: Run tests against the Docker petstore
+        run: ./mvnw -B verify -Dkarate.env=local
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-local
+          path: |
+            target/karate-reports
+            target/cucumber-html-reports
+
+  # Nightly / manual: the shared public server is flaky, so this never fails the workflow.
+  public:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Run tests against petstore.swagger.io
+        run: ./mvnw -B verify -Dkarate.env=public
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-public
+          path: |
+            target/karate-reports
+            target/cucumber-html-reports
+
+  deploy:
+    needs: test
+    # publish the report even when tests fail, on the default branch only
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reports-local
+          path: report
+      # Pages root redirects to the Karate summary (its assets are relative); the Cucumber report sits next to it
+      - name: Add index page
+        run: echo '<meta http-equiv="refresh" content="0; url=karate-reports/karate-summary.html">' > report/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: report
+      - id: deployment
+        uses: actions/deploy-pages@v4

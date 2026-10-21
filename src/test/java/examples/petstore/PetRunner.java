@@ -19,9 +19,13 @@ class PetRunner {
 
     @Test
     void runAllWithCucumberReport() {
+        // -Dkarate.options="--tags @smoke" narrows the run; -Dkarate.env=local|public picks the target.
+        // @public-only scenarios assert behaviour seen on petstore.swagger.io, not verified on the Docker image.
+        boolean local = "local".equals(System.getProperty("karate.env"));
         Results results = Runner.path("classpath:examples/petstore")
+                .tags(local ? new String[]{"~@public-only"} : new String[0])
                 .outputCucumberJson(true)
-                .parallel(1);
+                .parallel(4);
 
         assertEquals(0, results.getFailCount(), results.getErrorMessages());
         generateReport(results.getReportDir());

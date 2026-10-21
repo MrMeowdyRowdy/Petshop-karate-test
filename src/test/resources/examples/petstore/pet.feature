@@ -1,105 +1,68 @@
-Feature: Pet lifecycle tests (create -> get -> update -> find by status)
+@regression @parallel=false
+Feature: Pet lifecycle (create -> get -> update -> find by status -> delete -> 404)
 
+  # Scenarios share one pet and depend on each other, so @parallel=false keeps them in order (Karate also parallelizes scenarios).
+  # Each feature draws its own id, so other features can still run alongside.
   Background:
-    * url 'https://petstore.swagger.io/v2'
+    * url baseUrl
     * def petData = read('classpath:examples/petstore/petData.json')
-    * def createPetId =
-      """
-      function() {
-        return java.lang.Math.abs(java.util.UUID.randomUUID().hashCode())
-      }
-      """
-    * def petId = callonce createPetId
+    * def petId = callonce newId
     * print 'Using petId: ' + petId
 
+  @smoke
   Scenario: Create a new pet
-    # JSON payload as JS object
-    * def newPet =
-      """
-    {  id: #(petId),
-    category: { id: 1, name: 'dogs' },
-    name: 'doggo-create-test',
-    photoUrls: ['https://example.com/photo1.jpg'],
-    tags: [ { id: 1, name: 'tag1' } ],
-    status: 'available'
-    }
-    """
-    * print 'Creating pet with payload: ' + newPet
-    # POST request to create the pet
+    * def newPet = petData.newPet
+    * newPet.id = petId
     Given path 'pet'
     And request newPet
     When method post
     Then status 200
-
-    # Validate the response
     And match response.id == petId
     And match response.name == 'doggo-create-test'
     And match response.status == 'available'
 
-    # Save response for next steps
-    * def createdPet = response
-
+  @smoke
   Scenario: Get the pet by ID
-    * configure retry = { count: 7, interval: 2000 }
-    # Use the same petId from the previous scenario
+    # a fresh write can be invisible for a moment on the public server
     Given path 'pet', petId
     And retry until responseStatus == 200
     When method get
     Then status 200
-
-    # Validate the response matches what we created
     And match response.id == petId
     And match response.name == 'doggo-create-test'
     And match response.status == 'available'
 
-  Scenario: Update pet's name and mark as sold
-    # Build the updated JSON payload
-    print 'Looking for the pet with id: ' + petId
-    * def updatedPet =
-      """
-      {  id: #(petId),
-    category: { id: 1, name: 'dogs' },
-    name: 'doggo-updated-test',
-    photoUrls: ['https://example.com/photo1.jpg'],
-    tags: [ { id: 1, name: 'tag1' } ],
-    status: 'sold'
-    }
-      """
-
-    # PUT request to update the pet
+  @smoke
+  Scenario: Update the pet's name and mark it as sold
+    * def updatedPet = petData.updatedPet
+    * updatedPet.id = petId
     Given path 'pet'
     And request updatedPet
     When method put
     Then status 200
-
-    # Validate the response
     And match response.id == petId
     And match response.name == 'doggo-updated-test'
     And match response.status == 'sold'
 
-    # Save updated response for later steps
-    * def updatedPetResponse = response
-
-
-
-  Scenario: Get pets by status "sold"
-    * configure retry = { count: 7, interval: 2000 }
-    # Query pets with status sold
+  Scenario: Get pets by status "sold" lists the updated pet
+    * def updatedPet = petData.updatedPet
+    * updatedPet.id = petId
     Given path 'pet', 'findByStatus'
     And param status = 'sold'
+    And retry until responseStatus == 200 && response.some(x => x.id == petId)
     When method get
     Then status 200
+    And match response contains updatedPet
 
-    # Validate that our updated pet is in the list
-    * def soldPets = response
-    * def updatedPet =
-      """
-      {  id: #(petId),
-    category: { id: 1, name: 'dogs' },
-    name: 'doggo-updated-test',
-    photoUrls: ['https://example.com/photo1.jpg'],
-    tags: [ { id: 1, name: 'tag1' } ],
-    status: 'sold'
-    }
-    """
-    Then match response contains updatedPet
+  @smoke
+  Scenario: Delete the pet, then it is gone
+    Given path 'pet', petId
+    When method delete
+    Then status 200
+    And match response == { code: 200, type: 'unknown', message: '#(petId + "")' }
+
+    Given path 'pet', petId
+    And retry until responseStatus == 404
+    When method get
+    Then status 404
+    And match response == { code: 1, type: 'error', message: 'Pet not found' }

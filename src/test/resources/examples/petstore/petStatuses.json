@@ -1,0 +1,5 @@
+[
+  { "status": "available", "name": "outline-available" },
+  { "status": "pending", "name": "outline-pending" },
+  { "status": "sold", "name": "outline-sold" }
+]
