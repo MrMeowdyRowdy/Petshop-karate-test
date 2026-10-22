@@ -25,7 +25,7 @@ Feature: Pet list schema (match each with fuzzy matchers)
         category: '##object'
       }
       """
-    # tag and category entries, when present, have their own shape
+    # tag entries, when present, have their own shape
     And match each response[*].tags[*] == { id: '##number', name: '##string' }
 
     Examples:

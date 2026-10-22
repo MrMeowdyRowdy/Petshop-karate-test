@@ -27,8 +27,9 @@ class PetRunner {
                 .outputCucumberJson(true)
                 .parallel(4);
 
-        assertEquals(0, results.getFailCount(), results.getErrorMessages());
+        // report first, so a failing run still publishes it
         generateReport(results.getReportDir());
+        assertEquals(0, results.getFailCount(), results.getErrorMessages());
     }
 
     private static void generateReport(String karateOutputPath) {

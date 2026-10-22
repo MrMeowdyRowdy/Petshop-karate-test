@@ -18,10 +18,13 @@ Feature: Create pets with every status (data-driven from petStatuses.json)
     And retry until responseStatus == 200 && response.some(x => x.id == id)
     When method get
     Then status 200
+    * def listed = response.find(x => x.id == id)
+    And match listed contains { name: '<name>', status: '<status>' }
 
     Given path 'pet', id
     When method delete
     Then status 200
+    And match response.message == id + ''
 
     Examples:
       | read('classpath:examples/petstore/petStatuses.json') |

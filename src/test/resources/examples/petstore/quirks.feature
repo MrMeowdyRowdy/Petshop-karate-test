@@ -33,17 +33,19 @@ Feature: Documented API quirks (this is what the API really does, see README Fin
     Given path 'user', 'qa_missing_' + newId()
     When method delete
     Then status 404
+    And match response == ''
 
   @public-only
-  Scenario: An empty pet is accepted with 200 and gets a huge generated id
+  Scenario: An empty pet is accepted with 200 and gets a server-generated id
     Given path 'pet'
     And request {}
     When method post
     Then status 200
     And match response == { id: '#number', photoUrls: [], tags: [] }
-    # clean up the junk record we just created
+    # clean up the junk record
     Given path 'pet', response.id
     When method delete
+    Then status 200
 
   @public-only
   Scenario: A non-numeric id in the body gives 500 'something bad happened'
