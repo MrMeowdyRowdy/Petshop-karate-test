@@ -37,6 +37,8 @@ jobs:
           done
           echo "petstore did not answer in 60 s" >&2
           exit 1
+      - name: Fetch Maven (retry, the wrapper download times out now and then)
+        run: for i in 1 2 3; do ./mvnw -B -q -v && break; sleep 15; done
       - name: Run tests against the Docker petstore
         run: ./mvnw -B verify -Dkarate.env=local
       - name: Upload reports
@@ -60,6 +62,8 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
+      - name: Fetch Maven (retry, the wrapper download times out now and then)
+        run: for i in 1 2 3; do ./mvnw -B -q -v && break; sleep 15; done
       - name: Run tests against petstore.swagger.io
         run: ./mvnw -B verify -Dkarate.env=public
       - name: Upload reports
