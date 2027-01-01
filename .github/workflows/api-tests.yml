@@ -9,13 +9,24 @@ on:
     - cron: '0 6 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: api-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # Every push and PR: deterministic run against a Dockerized petstore.
+  # Every push and PR, and nightly: deterministic run against a Dockerized petstore.
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      site: ${{ steps.pages.outcome }}
     services:
       petstore:
-        image: swaggerapi/petstore
+        # pinned by digest, so a new image cannot change the nightly (1.0.8 and 1.0.9 both came out in late 2026)
+        image: swaggerapi/petstore:1.0.9@sha256:0e1dfe750f42613c266e0edf78fa3f0247c04226fe028d5b98d21cb42eb64649
         ports:
           - 8080:8080
         env:
@@ -23,83 +34,104 @@ jobs:
           SWAGGER_URL: http://localhost:8080
           SWAGGER_BASE_PATH: /v2
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # caches ~/.m2/repository and, since v6, the Maven the wrapper downloads
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
+      - name: Fetch Maven if it is not cached (retried, the download fails now and then)
+        run: |
+          for i in 1 2 3; do ./mvnw -B -q -v && exit 0; sleep 15; done
+          exit 1
       - name: Wait for the petstore
         run: |
-          for i in $(seq 1 30); do
-            curl -sf http://localhost:8080/v2/store/inventory && exit 0
-            sleep 2
+          for i in $(seq 1 60); do
+            curl -sf --max-time 5 -o /dev/null http://localhost:8080/v2/store/inventory && exit 0
+            sleep 1
           done
-          echo "petstore did not answer in 60 s" >&2
+          echo "petstore did not answer in time" >&2
           exit 1
-      - name: Fetch Maven (retry, the wrapper download times out now and then)
-        run: for i in 1 2 3; do ./mvnw -B -q -v && break; sleep 15; done
       - name: Run tests against the Docker petstore
         run: ./mvnw -B verify -Dkarate.env=local
-      - name: Upload reports
-        if: always()
-        uses: actions/upload-artifact@v4
+      # Pages root redirects to the Karate summary (its assets are relative); the Cucumber report sits next to it
+      - name: Collect the reports
+        if: ${{ !cancelled() && hashFiles('target/karate-reports/karate-summary.html') != '' }}
+        run: |
+          mkdir report
+          cp -r target/karate-reports target/cucumber-html-reports report/
+          echo '<meta http-equiv="refresh" content="0; url=karate-reports/karate-summary.html">' > report/index.html
+
+      # One upload per run: the Pages artifact on master, a plain one elsewhere
+      - name: Upload the report for Pages
+        id: pages
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && hashFiles('report/index.html') != '' }}
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: report
+          retention-days: 7
+      - name: Upload the report
+        if: ${{ !cancelled() && github.ref != 'refs/heads/master' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reports-local
-          path: |
-            target/karate-reports
-            target/cucumber-html-reports
+          path: report
+          retention-days: 7
 
   # Nightly / manual: the shared public server is flaky, so this never fails the workflow.
   public:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # caches ~/.m2/repository and, since v6, the Maven the wrapper downloads
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
-      - name: Fetch Maven (retry, the wrapper download times out now and then)
-        run: for i in 1 2 3; do ./mvnw -B -q -v && break; sleep 15; done
+      - name: Fetch Maven if it is not cached (retried, the download fails now and then)
+        run: |
+          for i in 1 2 3; do ./mvnw -B -q -v && exit 0; sleep 15; done
+          exit 1
       - name: Run tests against petstore.swagger.io
         run: ./mvnw -B verify -Dkarate.env=public
-      - name: Upload reports
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reports-public
           path: |
             target/karate-reports
             target/cucumber-html-reports
+          retention-days: 7
 
   deploy:
     needs: test
-    # publish the report even when tests fail, on the default branch only
-    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
+    # publish the report even when tests fail, as long as there is one
+    if: ${{ !cancelled() && needs.test.outputs.site == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
+      url: ${{ steps.first.outputs.page_url || steps.second.outputs.page_url }}
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: reports-local
-          path: report
-      # Pages root redirects to the Karate summary (its assets are relative); the Cucumber report sits next to it
-      - name: Add index page
-        run: echo '<meta http-equiv="refresh" content="0; url=karate-reports/karate-summary.html">' > report/index.html
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: report
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      # The artifact list can lag behind the upload; one more try after a pause. If that fails too, the run is red.
+      - id: first
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - if: ${{ steps.first.outcome == 'failure' }}
+        run: sleep 30
+      - id: second
+        if: ${{ steps.first.outcome == 'failure' }}
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

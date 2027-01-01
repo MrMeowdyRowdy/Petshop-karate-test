@@ -2,7 +2,7 @@
 function fn() {
   var env = karate.env || 'public';
   var urls = {
-    local: 'http://localhost:8080/v2',  // docker run -p 8080:8080 -e SWAGGER_BASE_PATH=/v2 swaggerapi/petstore
+    local: 'http://localhost:8080/v2',  // docker run -p 8080:8080 -e SWAGGER_BASE_PATH=/v2 swaggerapi/petstore:1.0.9
     public: 'https://petstore.swagger.io/v2'
   };
   if (!urls[env]) karate.fail('Unknown karate.env: ' + env + ' (use local or public)');

@@ -45,7 +45,7 @@ Prerequisites: Java 17 or newer. Maven is not needed; the wrapper downloads it.
 
 ```bash
 ./mvnw clean verify                                    # public server (default)
-docker run -d -p 8080:8080 -e SWAGGER_BASE_PATH=/v2 swaggerapi/petstore
+docker run -d -p 8080:8080 -e SWAGGER_BASE_PATH=/v2 swaggerapi/petstore:1.0.9
 ./mvnw clean verify -Dkarate.env=local                 # local Docker petstore
 ./mvnw verify -Dkarate.options="--tags @smoke"         # only the smoke scenarios
 ./mvnw verify -Dkarate.options="--tags @api-quirk"     # only the documented quirks
@@ -60,11 +60,11 @@ On Windows use `mvnw.cmd`. Reports:
 
 `.github/workflows/api-tests.yml`:
 
-- **test** (every push and pull request to `master`, plus nightly and manual): starts `swaggerapi/petstore` as a service container, waits until `/v2/store/inventory` answers, then runs `./mvnw -B verify -Dkarate.env=local`.
+- **test** (every push and pull request to `master`, plus nightly and manual): starts `swaggerapi/petstore:1.0.9`, pinned by digest, as a service container, waits until `/v2/store/inventory` answers, then runs `./mvnw -B verify -Dkarate.env=local`.
 - **public** (nightly and manual only): the same suite against `petstore.swagger.io` with `continue-on-error`, so a flaky shared server cannot turn the workflow red.
 - **deploy** (`master` only, runs even when tests fail): publishes the reports of the Docker run to GitHub Pages: [mrmeowdyrowdy.github.io/Petshop-karate-test](https://mrmeowdyrowdy.github.io/Petshop-karate-test/) opens the Karate summary, the Cucumber report is under `/cucumber-html-reports/`.
 
-Both reports are also uploaded as artifacts (`reports-local`, `reports-public`).
+The reports of the public run, and of the Docker run on pull requests, are artifacts (`reports-public`, `reports-local`), kept for 7 days.
 
 ## Findings
 
